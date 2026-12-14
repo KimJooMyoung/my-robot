@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#05080d">
+<meta name="mobile-web-app-capable" content="yes">
+<title>탁상 로봇</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{color-scheme:dark;--bg:#05080d;--panel:#0d141d;--line:#1d2a38;--ink:#e8f3ff;--dim:#8aa0b5;--eye:#6ff3ff;--mouth:#ff6fa5;--acc:#ffd166}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Noto Sans KR",sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.app{height:100dvh;display:grid;grid-template-rows:minmax(0,1fr) auto;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.face{position:relative;container-type:size;display:grid;place-items:center;touch-action:none;cursor:pointer;user-select:none}
+.head{display:grid;justify-items:center;gap:7cqmin;transform:translateY(-2cqmin)}
+.eyes{display:flex;gap:16cqmin;transition:transform .35s ease}
+.eye{position:relative;width:24cqmin;height:32cqmin;border-radius:9cqmin;overflow:hidden;background:var(--eye);box-shadow:0 0 6cqmin color-mix(in srgb,var(--eye) 55%,transparent);transition:transform .25s ease,height .3s ease,border-radius .3s ease}
+.eye.blink{transform:scaleY(.08)}
+.lt,.lb{position:absolute;left:-25%;width:150%;height:100%;background:var(--bg);transition:transform .35s ease}
+.lt{top:-100%}
+.lb{bottom:-100%;border-radius:50% 50% 0 0}
+.mouth{width:34cqmin;height:14cqmin;overflow:visible}
+.mouth path{fill:var(--mouth);stroke:var(--mouth);stroke-width:2.5;stroke-linejoin:round}
+.cheek{position:absolute;width:12cqmin;height:6cqmin;border-radius:50%;background:var(--mouth);opacity:0;filter:blur(1.2cqmin);transition:opacity .4s;top:58%}
+.cheek.l{left:calc(50% - 38cqmin)}.cheek.r{right:calc(50% - 38cqmin)}
+.zz{position:absolute;right:16%;top:14%;font-weight:800;font-size:8cqmin;color:var(--dim);opacity:0;transition:opacity .4s}
+[data-x=happy] .lb{transform:translateY(-52%)}
+[data-x=happy] .cheek{opacity:.55}
+[data-x=surprised] .eye{transform:scale(1.15);border-radius:50%}
+[data-x=sleepy] .lt{transform:translateY(62%)}
+[data-x=sleepy] .zz{opacity:1}
+[data-x=sad] .eye.l .lt{transform:translateY(38%) rotate(-16deg)}
+[data-x=sad] .eye.r .lt{transform:translateY(38%) rotate(16deg)}
+[data-x=think] .eye.r{height:22cqmin}
+[data-x=think] .eye.l .lt{transform:translateY(28%)}
+/* listening: eyes pulse a little */
+.listening .eye{animation:pulse 1.1s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 11cqmin var(--eye)}}
+.badge{position:absolute;left:12px;top:10px;font-size:13px;color:var(--dim);background:color-mix(in srgb,var(--panel) 80%,transparent);border:1px solid var(--line);padding:3px 10px;border-radius:99px}
+.listening .badge{color:#04222a;background:var(--eye);border-color:var(--eye);font-weight:700}
+.sub{position:absolute;left:0;right:0;bottom:4cqmin;text-align:center;padding:0 16px;margin:0;font-weight:600;font-size:clamp(16px,5.5cqmin,30px);min-height:1.4em;text-shadow:0 2px 10px #000}
+.sub.me{color:var(--acc)}
+
+.panel{background:var(--panel);border-top:1px solid var(--line);padding:12px 14px 14px;display:grid;gap:10px}
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+button{font:inherit;font-size:15px;color:var(--ink);background:#15202c;border:1px solid var(--line);border-radius:12px;min-height:44px;padding:0 14px;cursor:pointer;flex:none}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button[aria-pressed=true]{background:var(--eye);color:#04222a;border-color:var(--eye);font-weight:700}
+button.mic{background:var(--eye);color:#04222a;border-color:var(--eye);font-weight:800;font-size:17px}
+.say{display:flex;gap:8px}
+.say input{flex:1;font:inherit;font-size:16px;min-height:44px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:#081018;color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row .mic{flex:1 1 140px}
+label.tog{display:flex;align-items:center;gap:8px;font-size:15px;min-height:44px;padding:0 4px}
+label.tog input{width:20px;height:20px}
+[data-mode=open] .panel{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;padding:14px 20px 18px}
+[data-mode=open] .chips{flex-wrap:wrap;grid-column:1/-1}
+[data-mode=flex] .app{grid-template-rows:var(--seg0,50%) minmax(0,1fr)}
+[data-mode=flex] .panel{align-content:center}
+.robot .panel,.robot .badge.mode{display:none}
+
+/* settings */
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:18px;width:min(520px,94vw);max-height:90dvh}
+dialog::backdrop{background:#000a}
+dialog h2{margin:0 0 4px;font-size:22px}
+dialog p{margin:0 0 12px;color:var(--dim);font-size:14px}
+.f{display:grid;gap:4px;margin-bottom:12px;font-size:14px;color:var(--dim)}
+.f input,.f select,.f textarea{font:inherit;font-size:16px;color:var(--ink);background:#081018;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.f textarea{min-height:90px;resize:vertical}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.acts .ok{background:var(--eye);color:#04222a;border-color:var(--eye);font-weight:800}
+</style>
+</head>
+<body data-mode="cover">
+<div class="app">
+<section class="face" id="face" data-x="normal" aria-label="로봇 얼굴. 탭하면 말을 듣고, 두 번 탭하면 로봇 모드를 끄고 켭니다.">
+  <span class="badge" id="badge">커버 화면</span>
+  <div class="head">
+    <div class="eyes" id="eyes">
+      <div class="eye l"><div class="lt"></div><div class="lb"></div></div>
+      <div class="eye r"><div class="lt"></div><div class="lb"></div></div>
+    </div>
+    <svg class="mouth" viewBox="0 0 100 40" aria-hidden="true"><path id="mouth" d="M22 14 Q50 22 78 14 Q50 24 22 14 Z"/></svg>
+  </div>
+  <span class="cheek l"></span><span class="cheek r"></span>
+  <span class="zz">z z</span>
+  <p class="sub" id="sub"></p>
+</section>
+
+<section class="panel" id="panel">
+  <div class="row">
+    <button type="button" class="mic" id="micBtn">🎤 말 걸기</button>
+    <label class="tog"><input type="checkbox" id="loop"> 계속 대화</label>
+  </div>
+  <form class="say" id="say">
+    <input id="txt" placeholder="또는 여기에 입력하세요" aria-label="로봇에게 보낼 말">
+    <button type="submit">보내기</button>
+  </form>
+  <div class="chips" id="chips" role="group" aria-label="표정"></div>
+  <div class="row">
+    <button type="button" id="robotBtn">로봇 모드</button>
+    <button type="button" id="fsBtn">전체 화면</button>
+    <button type="button" id="setBtn">설정</button>
+    <button type="button" id="clearBtn">대화 초기화</button>
+  </div>
+</section>
+</div>
+
+<dialog id="dlg">
+  <form method="dialog" id="setForm">
+    <h2>로봇 설정</h2>
+    <p>API 키는 이 폰의 브라우저에만 저장돼요. 이 앱 주소를 다른 사람과 공유해도 키는 같이 가지 않아요.</p>
+    <label class="f">Claude API 키
+      <input id="sKey" type="password" autocomplete="off" placeholder="sk-ant-...">
+    </label>
+    <label class="f">모델
+      <select id="sModel">
+        <option value="claude-haiku-5-5">Claude Haiku 5.5 (빠르고 저렴)</option>
+        <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (더 똑똑함)</option>
+      </select>
+    </label>
+    <label class="f">로봇 이름
+      <input id="sName">
+    </label>
+    <label class="f">성격과 역할
+      <textarea id="sPersona"></textarea>
+    </label>
+    <div class="two">
+      <label class="f">말 속도 <input id="sRate" type="range" min="0.7" max="1.5" step="0.05"></label>
+      <label class="f">목소리 높이 <input id="sPitch" type="range" min="0.6" max="1.8" step="0.05"></label>
+    </div>
+    <div class="acts">
+      <button type="button" id="testVoice">목소리 듣기</button>
+      <button value="cancel">닫기</button>
+      <button class="ok" id="saveBtn" value="save">저장</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const face=$('face'),eyes=$('eyes'),mouth=$('mouth'),sub=$('sub'),badge=$('badge');
+
+/* ---------- settings ---------- */
+const DEF={key:'',model:'claude-haiku-5-5',name:'토리',persona:'책상 위에 사는 작고 다정한 로봇. 호기심이 많고 장난스럽지만 예의 바르다. 주인이 만든 로봇이라는 걸 자랑스러워한다.',rate:1.05,pitch:1.25};
+let S={...DEF};
+try{S={...DEF,...JSON.parse(localStorage.getItem('robot.settings')||'{}')}}catch(e){}
+function saveS(){try{localStorage.setItem('robot.settings',JSON.stringify(S))}catch(e){}}
+
+/* ---------- face ---------- */
+const X=[['normal','기본'],['happy','기쁨'],['surprised','놀람'],['think','생각'],['sleepy','졸림'],['sad','슬픔']];
+const M={normal:[8,2],happy:[14,12],surprised:[-10,20],think:[2,1],sleepy:[3,2],sad:[-9,2]};
+let cur='normal',talking=false,talkTimer=null,busy=false;
+const chips=$('chips');
+chips.innerHTML=X.map(([k,n])=>`<button type="button" data-k="${k}" aria-pressed="${k==='normal'}">${n}</button>`).join('');
+function setMouth(c,o){const y=14;mouth.setAttribute('d',`M22 ${y} Q50 ${y+c} 78 ${y} Q50 ${y+c+o} 22 ${y} Z`)}
+function setX(k){if(!M[k])k='normal';cur=k;face.dataset.x=k;for(const b of chips.children)b.setAttribute('aria-pressed',b.dataset.k===k);if(!talking)setMouth(...M[k]);look(k==='think'?.5:0,k==='think'?-.6:0,true)}
+chips.addEventListener('click',e=>{const b=e.target.closest('button');if(b)setX(b.dataset.k)});
+
+function look(x,y){eyes.style.transform=`translate(${x*6}cqmin,${y*5}cqmin)`}
+face.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'||e.buttons){const r=face.getBoundingClientRect();look((e.clientX-r.left)/r.width*2-1,(e.clientY-r.top)/r.height*2-1)}});
+function blink(){const es=document.querySelectorAll('.eye');es.forEach(el=>el.classList.add('blink'));setTimeout(()=>es.forEach(el=>el.classList.remove('blink')),130)}
+(function lb(){setTimeout(()=>{if(cur!=='sleepy')blink();if(Math.random()<.2)setTimeout(blink,260);lb()},2200+Math.random()*3800)})();
+setInterval(()=>{if(cur==='think'||listening||busy)return;Math.random()<.55?look(Math.random()*1.6-.8,Math.random()*1.2-.6):look(0,0)},2600);
+
+/* ---------- status ---------- */
+function modeLabel(){return {cover:'커버 화면',open:'펼친 화면',flex:'플렉스 모드'}[document.body.dataset.mode]}
+function status(t){badge.textContent=t||modeLabel();badge.classList.toggle('mode',!t)}
+function caption(t,me){sub.textContent=t||'';sub.classList.toggle('me',!!me)}
+
+/* ---------- speaking ---------- */
+function koVoice(){try{return speechSynthesis.getVoices().find(v=>/^ko/i.test(v.lang))}catch(e){return null}}
+try{speechSynthesis.onvoiceschanged=koVoice}catch(e){}
+function startTalk(){talking=true;clearInterval(talkTimer);talkTimer=setInterval(()=>{const [c]=M[cur];setMouth(Math.max(c,2),4+Math.random()*14)},110)}
+function stopTalk(){talking=false;clearInterval(talkTimer);setMouth(...M[cur])}
+function speak(text){
+  return new Promise(done=>{
+    const fin=()=>{stopTalk();done()};
+    try{
+      speechSynthesis.cancel();
+      const u=new SpeechSynthesisUtterance(text);u.lang='ko-KR';const v=koVoice();if(v)u.voice=v;
+      u.rate=+S.rate;u.pitch=+S.pitch;u.onstart=startTalk;u.onend=fin;u.onerror=fin;
+      speechSynthesis.speak(u);
+      // safety net if the engine never fires events
+      setTimeout(()=>{if(!talking&&!speechSynthesis.speaking){startTalk();setTimeout(fin,Math.min(9000,400+text.length*110))}},900);
+    }catch(e){startTalk();setTimeout(fin,Math.min(9000,400+text.length*110))}
+  });
+}
+
+/* ---------- brain (Claude API) ---------- */
+let history=[];
+const TAGS=['normal','happy','surprised','think','sleepy','sad'];
+function system(){return `너는 "${S.name}"라는 이름의 탁상 로봇이야. ${S.persona}
+대답은 소리 내어 읽히니까 1~3문장의 짧고 자연스러운 한국어 구어체로 말해. 마크다운, 목록, 이모지, 괄호 설명은 쓰지 마.
+모든 대답의 맨 앞에 지금 표정을 다음 중 하나로 붙여: [normal] [happy] [surprised] [think] [sleepy] [sad]
+예: [happy] 와, 오늘 정말 좋은 일이 있었나 봐요!`}
+async function ask(text){
+  if(!text||busy)return;
+  if(!S.key){caption('설정에서 Claude API 키를 먼저 넣어 주세요.');setX('sad');openSettings();return}
+  busy=true;caption(text,true);setX('think');status('생각 중…');
+  history.push({role:'user',content:text});
+  history=history.slice(-16);
+  while(history.length&&history[0].role!=='user')history.shift();
+  try{
+    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{
+      'content-type':'application/json','x-api-key':S.key,'anthropic-version':'2023-06-01',
+      'anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:S.model,max_tokens:300,system:system(),messages:history})});
+    const d=await r.json();
+    if(!r.ok)throw new Error(d?.error?.message||('HTTP '+r.status));
+    let out=(d.content||[]).filter(b=>b.type==='text').map(b=>b.text).join(' ').trim();
+    history.push({role:'assistant',content:out});
+    let tag='normal';const m=out.match(/^\s*\[(\w+)\]\s*/);
+    if(m){if(TAGS.includes(m[1]))tag=m[1];out=out.slice(m[0].length)}
+    out=out.replace(/\[(\w+)\]/g,'').replace(/[*_#`]/g,'').trim();
+    setX(tag);status('');caption(out);
+    await speak(out);
+  }catch(e){
+    history.pop();setX('sad');status('');
+    const msg=/401|auth|key/i.test(e.message)?'API 키가 맞지 않는 것 같아요. 설정을 확인해 주세요.':/fetch|network/i.test(e.message)?'인터넷 연결을 확인해 주세요.':'오류가 났어요: '+e.message;
+    caption(msg);await speak(msg);
+  }
+  busy=false;status('');
+  setTimeout(()=>{if(!talking&&!busy)caption('')},2500);
+  if($('loop').checked)setTimeout(listen,400);
+}
+
+/* ---------- ears (speech recognition) ---------- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null,listening=false;
+function listen(){
+  if(busy||talking)return;
+  if(!SR){caption('이 브라우저는 음성 인식을 지원하지 않아요. Chrome으로 열어 주세요.');setX('sad');return}
+  if(listening){rec&&rec.stop();return}
+  try{speechSynthesis.cancel()}catch(e){}
+  rec=new SR();rec.lang='ko-KR';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1;
+  let finalText='';
+  rec.onstart=()=>{listening=true;face.classList.add('listening');status('듣는 중…');setX('normal');caption('')};
+  rec.onresult=e=>{let t='';for(const r of e.results){t+=r[0].transcript;if(r.isFinal)finalText=t}caption(t,true)};
+  rec.onerror=e=>{if(e.error==='not-allowed')caption('마이크 권한을 허용해 주세요.');else if(e.error==='no-speech')caption('');};
+  rec.onend=()=>{listening=false;face.classList.remove('listening');status('');
+    const t=finalText.trim()||sub.textContent.trim();
+    if(t&&sub.classList.contains('me'))ask(t);
+    else if($('loop').checked&&!busy){/* heard nothing: stop looping quietly */$('loop').checked=false}
+  };
+  try{rec.start()}catch(e){}
+}
+$('micBtn').addEventListener('click',listen);
+
+/* tap face = listen, double tap = robot mode */
+let lastTap=0;
+face.addEventListener('click',()=>{const now=Date.now();
+  if(now-lastTap<320){document.body.classList.toggle('robot');lastTap=0;return}
+  lastTap=now;setTimeout(()=>{if(lastTap===now)listen()},330)});
+
+$('say').addEventListener('submit',e=>{e.preventDefault();const t=$('txt').value.trim();$('txt').value='';ask(t)});
+$('clearBtn').addEventListener('click',()=>{history=[];caption('대화를 새로 시작할게요.');setX('happy');setTimeout(()=>caption(''),1500)});
+
+/* ---------- buttons ---------- */
+let wl=null;
+async function keepAwake(){try{wl=await navigator.wakeLock?.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&wl)keepAwake()});
+$('robotBtn').addEventListener('click',()=>{document.body.classList.add('robot');keepAwake()});
+$('fsBtn').addEventListener('click',async()=>{try{document.fullscreenElement?await document.exitFullscreen():await document.documentElement.requestFullscreen()}catch(e){}});
+
+/* ---------- settings dialog ---------- */
+const dlg=$('dlg');
+function openSettings(){$('sKey').value=S.key;$('sModel').value=S.model;$('sName').value=S.name;$('sPersona').value=S.persona;$('sRate').value=S.rate;$('sPitch').value=S.pitch;try{dlg.showModal()}catch(e){dlg.setAttribute('open','')}}
+$('setBtn').addEventListener('click',openSettings);
+$('saveBtn').addEventListener('click',()=>{S={...S,key:$('sKey').value.trim(),model:$('sModel').value,name:$('sName').value.trim()||DEF.name,persona:$('sPersona').value.trim()||DEF.persona,rate:+$('sRate').value,pitch:+$('sPitch').value};saveS();history=[]});
+$('testVoice').addEventListener('click',()=>{const r=S.rate,p=S.pitch;S.rate=+$('sRate').value;S.pitch=+$('sPitch').value;speak(`안녕하세요, 저는 ${$('sName').value||S.name}예요.`).then(()=>{S.rate=r;S.pitch=p})});
+
+/* ---------- folded / unfolded / flex ---------- */
+const segQ=matchMedia('(vertical-viewport-segments: 2)');
+function mode(){
+  const w=innerWidth,h=innerHeight;
+  document.body.dataset.mode=segQ.matches?'flex':(w/h<0.62?'cover':'open');
+  if(badge.classList.contains('mode')||!badge.textContent||/화면|모드/.test(badge.textContent))status('');
+}
+new ResizeObserver(mode).observe(document.documentElement);
+try{segQ.addEventListener('change',mode)}catch(e){}
+mode();setMouth(...M.normal);
+if(!S.key)setTimeout(()=>caption('설정에서 API 키를 넣으면 대화할 수 있어요.'),600);
+}
+</script>
+<style>@media (vertical-viewport-segments:2){.app{--seg0:env(viewport-segment-height 0 0,50%)}}</style>
+</body>
+</html>
