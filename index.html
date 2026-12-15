@@ -45,6 +45,10 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Not
 .listening .badge{color:#04222a;background:var(--eye);border-color:var(--eye);font-weight:700}
 .sub{position:absolute;left:0;right:0;bottom:4cqmin;text-align:center;padding:0 16px;margin:0;font-weight:600;font-size:clamp(16px,5.5cqmin,30px);min-height:1.4em;text-shadow:0 2px 10px #000}
 .sub.me{color:var(--acc)}
+.sub small{display:block;font-weight:400;font-size:.62em;color:var(--dim);margin-top:4px}
+.sub small.fix{color:var(--acc)}
+.lang{display:flex;gap:8px}
+.lang button{flex:1}
 
 .panel{background:var(--panel);border-top:1px solid var(--line);padding:12px 14px 14px;display:grid;gap:10px}
 .chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}
@@ -91,10 +95,14 @@ dialog p{margin:0 0 12px;color:var(--dim);font-size:14px}
   </div>
   <span class="cheek l"></span><span class="cheek r"></span>
   <span class="zz">z z</span>
-  <p class="sub" id="sub"></p>
+  <div class="sub" id="sub"></div>
 </section>
 
 <section class="panel" id="panel">
+  <div class="lang" id="langBox" role="group" aria-label="대화 언어">
+    <button type="button" data-l="ko">🇰🇷 한국어</button>
+    <button type="button" data-l="ja">🇯🇵 일본어 연습</button>
+  </div>
   <div class="row">
     <button type="button" class="mic" id="micBtn">🎤 말 걸기</button>
     <label class="tog"><input type="checkbox" id="loop"> 계속 대화</label>
@@ -136,6 +144,20 @@ dialog p{margin:0 0 12px;color:var(--dim);font-size:14px}
       <label class="f">말 속도 <input id="sRate" type="range" min="0.7" max="1.5" step="0.05"></label>
       <label class="f">목소리 높이 <input id="sPitch" type="range" min="0.6" max="1.8" step="0.05"></label>
     </div>
+    <label class="f">일본어 실력 (일본어 연습 모드)
+      <select id="sLevel">
+        <option value="beginner">초급: 쉬운 단어, 짧은 문장</option>
+        <option value="intermediate">중급: 자연스러운 일상 회화</option>
+        <option value="advanced">고급: 원어민 속도와 표현</option>
+      </select>
+    </label>
+    <div class="f">이번 달 사용량
+      <div id="usageBox" style="color:var(--ink);font-size:15px"></div>
+    </div>
+    <div class="two">
+      <label class="f">환율 (원/달러) <input id="sFx" type="number" inputmode="numeric" min="500" max="3000" step="10"></label>
+      <div class="f">&nbsp;<button type="button" id="resetUsage">사용량 초기화</button></div>
+    </div>
     <div class="acts">
       <button type="button" id="testVoice">목소리 듣기</button>
       <button value="cancel">닫기</button>
@@ -150,7 +172,7 @@ const $=id=>document.getElementById(id);
 const face=$('face'),eyes=$('eyes'),mouth=$('mouth'),sub=$('sub'),badge=$('badge');
 
 /* ---------- settings ---------- */
-const DEF={key:'',model:'claude-haiku-5-5',name:'토리',persona:'책상 위에 사는 작고 다정한 로봇. 호기심이 많고 장난스럽지만 예의 바르다. 주인이 만든 로봇이라는 걸 자랑스러워한다.',rate:1.05,pitch:1.25};
+const DEF={key:'',model:'claude-haiku-5-5',name:'토리',persona:'책상 위에 사는 작고 다정한 로봇. 호기심이 많고 장난스럽지만 예의 바르다. 주인이 만든 로봇이라는 걸 자랑스러워한다.',rate:1.05,pitch:1.25,lang:'ko',level:'beginner',fx:1450};
 let S={...DEF};
 try{S={...DEF,...JSON.parse(localStorage.getItem('robot.settings')||'{}')}}catch(e){}
 function saveS(){try{localStorage.setItem('robot.settings',JSON.stringify(S))}catch(e){}}
@@ -174,19 +196,37 @@ setInterval(()=>{if(cur==='think'||listening||busy)return;Math.random()<.55?look
 /* ---------- status ---------- */
 function modeLabel(){return {cover:'커버 화면',open:'펼친 화면',flex:'플렉스 모드'}[document.body.dataset.mode]}
 function status(t){badge.textContent=t||modeLabel();badge.classList.toggle('mode',!t)}
-function caption(t,me){sub.textContent=t||'';sub.classList.toggle('me',!!me)}
+// caption(main, me, extra lines[[text,cls]...])
+function caption(t,me,extra){
+  sub.textContent=t||'';sub.classList.toggle('me',!!me);
+  for(const [x,c] of (extra||[])){if(!x)continue;const s=document.createElement('small');s.textContent=x;if(c)s.className=c;sub.appendChild(s)}
+}
+
+/* ---------- usage (cost estimate) ---------- */
+const PRICE={'claude-haiku-5-5':[0.10,0.50],'claude-sonnet-5-5':[2,10]}; // USD per 1M tokens (input, output)
+function month(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
+function loadU(){let u=null;try{u=JSON.parse(localStorage.getItem('robot.usage')||'null')}catch(e){}if(!u||u.month!==month())u={month:month(),inTok:0,outTok:0,usd:0,turns:0};return u}
+function addUsage(model,usage){
+  if(!usage)return;const u=loadU();const [pi,po]=PRICE[model]||PRICE['claude-sonnet-5-5'];
+  const i=(usage.input_tokens||0)+(usage.cache_creation_input_tokens||0)+(usage.cache_read_input_tokens||0),o=usage.output_tokens||0;
+  u.inTok+=i;u.outTok+=o;u.turns++;u.usd+=(i*pi+o*po)/1e6;
+  try{localStorage.setItem('robot.usage',JSON.stringify(u))}catch(e){}
+}
+function usageText(){const u=loadU();const w=u.usd*(+S.fx||1450);const won=w<100?w.toFixed(1):Math.round(w).toLocaleString('ko-KR');
+  return `약 ${won}원 ($${u.usd.toFixed(4)}) · 대화 ${u.turns}번 · 입력 ${u.inTok.toLocaleString()} / 출력 ${u.outTok.toLocaleString()} 토큰`}
 
 /* ---------- speaking ---------- */
-function koVoice(){try{return speechSynthesis.getVoices().find(v=>/^ko/i.test(v.lang))}catch(e){return null}}
-try{speechSynthesis.onvoiceschanged=koVoice}catch(e){}
+function voiceFor(l){try{return speechSynthesis.getVoices().find(v=>new RegExp('^'+l,'i').test(v.lang))}catch(e){return null}}
+try{speechSynthesis.onvoiceschanged=()=>voiceFor('ko')}catch(e){}
 function startTalk(){talking=true;clearInterval(talkTimer);talkTimer=setInterval(()=>{const [c]=M[cur];setMouth(Math.max(c,2),4+Math.random()*14)},110)}
 function stopTalk(){talking=false;clearInterval(talkTimer);setMouth(...M[cur])}
-function speak(text){
+function speak(text,lang){
+  lang=lang||'ko';
   return new Promise(done=>{
     const fin=()=>{stopTalk();done()};
     try{
       speechSynthesis.cancel();
-      const u=new SpeechSynthesisUtterance(text);u.lang='ko-KR';const v=koVoice();if(v)u.voice=v;
+      const u=new SpeechSynthesisUtterance(text);u.lang=lang==='ja'?'ja-JP':'ko-KR';const v=voiceFor(lang);if(v)u.voice=v;
       u.rate=+S.rate;u.pitch=+S.pitch;u.onstart=startTalk;u.onend=fin;u.onerror=fin;
       speechSynthesis.speak(u);
       // safety net if the engine never fires events
@@ -198,10 +238,36 @@ function speak(text){
 /* ---------- brain (Claude API) ---------- */
 let history=[];
 const TAGS=['normal','happy','surprised','think','sleepy','sad'];
-function system(){return `너는 "${S.name}"라는 이름의 탁상 로봇이야. ${S.persona}
-대답은 소리 내어 읽히니까 1~3문장의 짧고 자연스러운 한국어 구어체로 말해. 마크다운, 목록, 이모지, 괄호 설명은 쓰지 마.
-모든 대답의 맨 앞에 지금 표정을 다음 중 하나로 붙여: [normal] [happy] [surprised] [think] [sleepy] [sad]
-예: [happy] 와, 오늘 정말 좋은 일이 있었나 봐요!`}
+const LEVEL={beginner:'초급 학습자. JLPT N5~N4 수준의 쉬운 단어와 짧은 문장, 정중체(です・ます)로 천천히 말해.',intermediate:'중급 학습자. 자연스러운 일상 회화체로, 가끔 유용한 표현을 섞어.',advanced:'고급 학습자. 원어민처럼 자연스럽게, 반말이나 관용 표현도 상황에 맞게 써.'};
+function system(){
+  const base=`너는 "${S.name}"라는 이름의 탁상 로봇이야. ${S.persona}
+대답은 소리 내어 읽히니까 짧고 자연스러운 구어체로 말해. 마크다운, 목록, 이모지는 쓰지 마.
+모든 대답의 맨 앞에 지금 표정을 다음 중 하나로 붙여: [normal] [happy] [surprised] [think] [sleepy] [sad]`;
+  if(S.lang!=='ja')return base+`
+한국어로 1~3문장만 말해.
+예: [happy] 와, 오늘 정말 좋은 일이 있었나 봐요!`;
+  return base+`
+지금은 주인의 일본어 회화 연습 시간이야. 주인은 한국어 원어민이고 일본어는 ${LEVEL[S.level]||LEVEL.beginner}
+대화를 이어가는 게 목표야. 대답 끝에 가볍게 질문을 하나 던져서 주인이 계속 말하게 해.
+반드시 아래 형식으로만 답해. 줄마다 머리말을 붙여.
+[표정]
+JA: 일본어 대답 1~2문장
+KO: 위 일본어의 자연스러운 한국어 해석
+FIX: 주인의 마지막 말에 틀리거나 어색한 일본어가 있으면 한국어로 짧게 고쳐 줘. 예: 「行きました」가 더 자연스러워요. 주인이 한국어로 말했으면 그 말을 일본어로 어떻게 하는지 알려 줘. 고칠 게 없으면 이 줄은 빼.
+음성 인식으로 들어온 말이라 띄어쓰기나 한자 변환 실수는 지적하지 마.
+예:
+[happy]
+JA: いいですね！週末は何をしましたか？
+KO: 좋네요! 주말에는 뭘 했어요?`}
+function parse(raw){
+  let out=raw.trim(),tag='normal';const m=out.match(/^\s*\[(\w+)\]\s*/);
+  if(m){if(TAGS.includes(m[1]))tag=m[1];out=out.slice(m[0].length)}
+  const clean=s=>s.replace(/\[(\w+)\]/g,'').replace(/[*_#`]/g,'').trim();
+  if(S.lang!=='ja')return {tag,say:clean(out),lang:'ko'};
+  const get=k=>{const r=out.match(new RegExp('^\\s*'+k+'\\s*[:：]\\s*(.+)$','mi'));return r?clean(r[1]):''};
+  const ja=get('JA')||clean(out.split('\n')[0]);
+  return {tag,say:ja,lang:'ja',ko:get('KO'),fix:get('FIX')};
+}
 async function ask(text){
   if(!text||busy)return;
   if(!S.key){caption('설정에서 Claude API 키를 먼저 넣어 주세요.');setX('sad');openSettings();return}
@@ -214,22 +280,27 @@ async function ask(text){
       'content-type':'application/json','x-api-key':S.key,'anthropic-version':'2023-06-01',
       'anthropic-dangerous-direct-browser-access':'true'},
       body:JSON.stringify({model:S.model,max_tokens:300,system:system(),messages:history})});
-    const d=await r.json();
+    let d={};try{d=await r.json()}catch(e){}
     if(!r.ok)throw new Error(d?.error?.message||('HTTP '+r.status));
-    let out=(d.content||[]).filter(b=>b.type==='text').map(b=>b.text).join(' ').trim();
-    history.push({role:'assistant',content:out});
-    let tag='normal';const m=out.match(/^\s*\[(\w+)\]\s*/);
-    if(m){if(TAGS.includes(m[1]))tag=m[1];out=out.slice(m[0].length)}
-    out=out.replace(/\[(\w+)\]/g,'').replace(/[*_#`]/g,'').trim();
-    setX(tag);status('');caption(out);
-    await speak(out);
+    addUsage(S.model,d.usage);
+    const raw=(d.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('\n').trim();
+    history.push({role:'assistant',content:raw||'[normal]'});
+    const p=parse(raw);
+    setX(p.tag);status('');
+    caption(p.say,false,p.lang==='ja'?[[p.ko],[p.fix&&('✏️ '+p.fix),'fix']]:[]);
+    await speak(p.say,p.lang);
   }catch(e){
     history.pop();setX('sad');status('');
-    const msg=/401|auth|key/i.test(e.message)?'API 키가 맞지 않는 것 같아요. 설정을 확인해 주세요.':/fetch|network/i.test(e.message)?'인터넷 연결을 확인해 주세요.':'오류가 났어요: '+e.message;
-    caption(msg);await speak(msg);
+    const m=e.message||'';
+    const msg=/credit balance|billing|insufficient/i.test(m)?'크레딧이 다 떨어졌어요. 콘솔에서 충전해 주세요.'
+      :/401|auth|api.key|x-api-key/i.test(m)?'API 키가 맞지 않는 것 같아요. 설정을 확인해 주세요.'
+      :/overloaded|529|rate/i.test(m)?'지금 서버가 바빠요. 잠시 뒤에 다시 말 걸어 주세요.'
+      :/fetch|network/i.test(m)?'인터넷 연결을 확인해 주세요.':'오류가 났어요: '+m;
+    caption(msg);await speak(msg,'ko');
   }
   busy=false;status('');
-  setTimeout(()=>{if(!talking&&!busy)caption('')},2500);
+  const keep=S.lang==='ja'?15000:2500;
+  setTimeout(()=>{if(!talking&&!busy&&!listening)caption('')},keep);
   if($('loop').checked)setTimeout(listen,400);
 }
 
@@ -241,13 +312,13 @@ function listen(){
   if(!SR){caption('이 브라우저는 음성 인식을 지원하지 않아요. Chrome으로 열어 주세요.');setX('sad');return}
   if(listening){rec&&rec.stop();return}
   try{speechSynthesis.cancel()}catch(e){}
-  rec=new SR();rec.lang='ko-KR';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1;
+  rec=new SR();rec.lang=S.lang==='ja'?'ja-JP':'ko-KR';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1;
   let finalText='';
   rec.onstart=()=>{listening=true;face.classList.add('listening');status('듣는 중…');setX('normal');caption('')};
   rec.onresult=e=>{let t='';for(const r of e.results){t+=r[0].transcript;if(r.isFinal)finalText=t}caption(t,true)};
   rec.onerror=e=>{if(e.error==='not-allowed')caption('마이크 권한을 허용해 주세요.');else if(e.error==='no-speech')caption('');};
   rec.onend=()=>{listening=false;face.classList.remove('listening');status('');
-    const t=finalText.trim()||sub.textContent.trim();
+    const t=finalText.trim()||(sub.firstChild&&sub.firstChild.nodeType===3?sub.firstChild.textContent.trim():'');
     if(t&&sub.classList.contains('me'))ask(t);
     else if($('loop').checked&&!busy){/* heard nothing: stop looping quietly */$('loop').checked=false}
   };
@@ -273,10 +344,26 @@ $('fsBtn').addEventListener('click',async()=>{try{document.fullscreenElement?awa
 
 /* ---------- settings dialog ---------- */
 const dlg=$('dlg');
-function openSettings(){$('sKey').value=S.key;$('sModel').value=S.model;$('sName').value=S.name;$('sPersona').value=S.persona;$('sRate').value=S.rate;$('sPitch').value=S.pitch;try{dlg.showModal()}catch(e){dlg.setAttribute('open','')}}
+function openSettings(){$('sKey').value=S.key;$('sModel').value=S.model;$('sName').value=S.name;$('sPersona').value=S.persona;$('sRate').value=S.rate;$('sPitch').value=S.pitch;$('sLevel').value=S.level;$('sFx').value=S.fx;$('usageBox').textContent=usageText();try{dlg.showModal()}catch(e){dlg.setAttribute('open','')}}
 $('setBtn').addEventListener('click',openSettings);
-$('saveBtn').addEventListener('click',()=>{S={...S,key:$('sKey').value.trim(),model:$('sModel').value,name:$('sName').value.trim()||DEF.name,persona:$('sPersona').value.trim()||DEF.persona,rate:+$('sRate').value,pitch:+$('sPitch').value};saveS();history=[]});
-$('testVoice').addEventListener('click',()=>{const r=S.rate,p=S.pitch;S.rate=+$('sRate').value;S.pitch=+$('sPitch').value;speak(`안녕하세요, 저는 ${$('sName').value||S.name}예요.`).then(()=>{S.rate=r;S.pitch=p})});
+$('saveBtn').addEventListener('click',()=>{S={...S,key:$('sKey').value.trim(),model:$('sModel').value,name:$('sName').value.trim()||DEF.name,persona:$('sPersona').value.trim()||DEF.persona,rate:+$('sRate').value,pitch:+$('sPitch').value,level:$('sLevel').value,fx:+$('sFx').value||DEF.fx};saveS();history=[]});
+$('sFx').addEventListener('input',()=>{const f=S.fx;S.fx=+$('sFx').value||DEF.fx;$('usageBox').textContent=usageText();S.fx=f});
+$('resetUsage').addEventListener('click',()=>{try{localStorage.removeItem('robot.usage')}catch(e){}$('usageBox').textContent=usageText()});
+$('testVoice').addEventListener('click',()=>{const r=S.rate,p=S.pitch;S.rate=+$('sRate').value;S.pitch=+$('sPitch').value;
+  const n=$('sName').value||S.name;
+  (S.lang==='ja'?speak(`こんにちは、${n}です。よろしくお願いします。`,'ja'):speak(`안녕하세요, 저는 ${n}예요.`,'ko')).then(()=>{S.rate=r;S.pitch=p})});
+
+/* ---------- language switch ---------- */
+function setLang(l,announce){
+  S.lang=l==='ja'?'ja':'ko';saveS();
+  for(const b of $('langBox').children)b.setAttribute('aria-pressed',b.dataset.l===S.lang);
+  if(!announce)return;
+  history=[];
+  if(S.lang==='ja'){setX('happy');caption('日本語で話しましょう！',false,[['일본어로 이야기해요!'],['말 걸기를 누르고 일본어로 말해 보세요.','fix']]);speak('日本語で話しましょう！','ja')}
+  else{setX('happy');caption('다시 한국어로 이야기해요!');speak('다시 한국어로 이야기해요!','ko')}
+}
+$('langBox').addEventListener('click',e=>{const b=e.target.closest('button');if(b&&!busy)setLang(b.dataset.l,true)});
+setLang(S.lang,false);
 
 /* ---------- folded / unfolded / flex ---------- */
 const segQ=matchMedia('(vertical-viewport-segments: 2)');
