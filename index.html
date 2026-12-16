@@ -45,7 +45,14 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Not
 .listening .badge{color:#04222a;background:var(--eye);border-color:var(--eye);font-weight:700}
 .sub{position:absolute;left:0;right:0;bottom:4cqmin;text-align:center;padding:0 16px;margin:0;font-weight:600;font-size:clamp(16px,5.5cqmin,30px);min-height:1.4em;text-shadow:0 2px 10px #000}
 .sub.me{color:var(--acc)}
-.sub small{display:block;font-weight:400;font-size:.62em;color:var(--dim);margin-top:4px}
+.meline{position:absolute;left:0;right:0;top:44px;text-align:center;padding:0 16px;margin:0;color:var(--acc);font-weight:600;font-size:clamp(14px,4.4cqmin,22px);text-shadow:0 2px 10px #000;pointer-events:none}
+.sub{cursor:pointer}
+.sub .main{display:block}
+.sub .main.hasruby{line-height:1.9}
+.sub rt{font-size:.48em;font-weight:500;color:var(--eye);letter-spacing:0}
+.sub .yomi{font-size:.62em;font-weight:500;color:var(--eye)}
+.sub small.replay{font-size:.5em;margin-top:6px;opacity:.75}
+.sub small{display:block;font-weight:400;font-size:.7em;color:var(--dim);margin-top:4px}
 .sub small.fix{color:var(--acc)}
 .lang{display:flex;gap:8px}
 .lang button{flex:1}
@@ -97,7 +104,8 @@ dialog p{margin:0 0 12px;color:var(--dim);font-size:14px}
   </div>
   <span class="cheek l"></span><span class="cheek r"></span>
   <span class="zz">z z</span>
-  <div class="sub" id="sub"></div>
+  <div class="meline" id="meLine" aria-live="polite"></div>
+  <div class="sub" id="sub" title="탭하면 다시 들어요"></div>
 </section>
 
 <section class="panel" id="panel">
@@ -173,6 +181,13 @@ dialog p{margin:0 0 12px;color:var(--dim);font-size:14px}
       <label class="f">말 속도 <input id="sRate" type="range" min="0.7" max="1.5" step="0.05"></label>
       <label class="f">목소리 높이 <input id="sPitch" type="range" min="0.6" max="1.8" step="0.05"></label>
     </div>
+    <label class="f">한자 읽는 법 표시
+      <select id="sFuri">
+        <option value="ruby">한자 위에 작게</option>
+        <option value="paren">한자 옆 괄호</option>
+        <option value="off">표시 안 함</option>
+      </select>
+    </label>
     <label class="f">일본어 실력 (일본어로 대화할 때)
       <select id="sLevel">
         <option value="beginner">초급: 쉬운 단어, 짧은 문장</option>
@@ -263,10 +278,42 @@ setInterval(()=>{if(cur==='think'||listening||busy)return;Math.random()<.55?look
 function modeLabel(){return fname()+' · '+{cover:'커버 화면',open:'펼친 화면',flex:'플렉스 모드'}[document.body.dataset.mode]}
 function status(t){badge.textContent=t||modeLabel();badge.classList.toggle('mode',!t)}
 // caption(main, me, extra lines[[text,cls]...])
+// what I'm saying goes on its own line at the top; the friend's last reply stays at the bottom until the next one
+const meLine=document.getElementById('meLine');
+let lastReply=null,noticeTimer=null;
 function caption(t,me,extra){
-  sub.textContent=t||'';sub.classList.toggle('me',!!me);
+  if(me){meLine.textContent=t||'';return}
+  clearTimeout(noticeTimer);
+  sub.textContent=t||'';sub.classList.remove('me');
   for(const [x,c] of (extra||[])){if(!x)continue;const s=document.createElement('small');s.textContent=x;if(c)s.className=c;sub.appendChild(s)}
 }
+// 週末{しゅうまつ}は → <ruby>週末<rt>しゅうまつ</rt></ruby>は   (or 週末(しゅうまつ) in the paren style)
+function furigana(yomi,style){
+  const frag=document.createDocumentFragment();let last=0,ruby=false;
+  const re=/([\u3400-\u9fff\uf900-\ufaff々〆ヶ]+)([\u3040-\u309f]*)\{([^}]+)\}/g;let m;
+  while((m=re.exec(yomi))){
+    let [all,kan,oku,read]=m;
+    if(oku&&read.endsWith(oku))read=read.slice(0,-oku.length);   // 休み{やすみ} → 休{やす}み
+    else if(oku){frag.append(yomi.slice(last,m.index)+kan+oku);last=m.index+all.length;continue}
+    frag.append(yomi.slice(last,m.index));
+    if(style==='paren'){frag.append(kan);const y=document.createElement('span');y.className='yomi';y.textContent='('+read+')';frag.append(y)}
+    else{const rb=document.createElement('ruby');rb.append(kan);const rt=document.createElement('rt');rt.textContent=read;rb.append(rt);frag.append(rb);ruby=true}
+    frag.append(oku||'');last=m.index+all.length;
+  }
+  frag.append(yomi.slice(last).replace(/\{[^}]*\}/g,''));
+  return {frag,ruby};
+}
+function showReply(r){
+  lastReply=r;meLine.textContent='';
+  if(!r){caption('');return}
+  caption('',false,[...(r.lang==='ja'?[[r.ko],[r.fix&&('✏️ '+r.fix),'fix']]:[]),['↻ 탭하면 다시 들어요','replay']]);
+  const main=document.createElement('span');main.className='main';
+  const style=S.furi||'ruby';
+  if(r.lang==='ja'&&r.yomi&&style!=='off'){const f=furigana(r.yomi,style);main.append(f.frag);if(f.ruby)main.classList.add('hasruby')}
+  else main.textContent=r.say;
+  sub.prepend(main);
+}
+function notice(t,ms){caption(t);if(ms)noticeTimer=setTimeout(()=>showReply(lastReply),ms)}
 
 /* ---------- usage (cost estimate) ---------- */
 const PRICE={'claude-haiku-5-5':[0.10,0.50],'claude-sonnet-5-5':[2,10]}; // USD per 1M tokens (input, output)
@@ -373,6 +420,7 @@ ${f.custom?'- 처음에는 한국어로 대화해.':'- 너는 일본인 친구�
 KO: 한국어 대답
 일본어로 대답할 때:
 JA: 일본어 대답
+YOMI: JA 줄과 글자 하나 다르지 않은 똑같은 문장인데, 한자가 들어간 낱말마다 그 한자 바로 뒤에 {읽는 법}을 히라가나로 붙여(예: 週末{しゅうまつ}は何{なに}を休{やす}みましたか). 오쿠리가나는 괄호 밖에 두고, 한자가 하나도 없으면 이 줄은 빼.
 KO: 위 일본어의 자연스러운 한국어 해석
 FIX: 주인이 쓴 일본어에 틀리거나 어색한 곳이 있으면 한국어로 짧게 고쳐 줘(예: 「行きました」가 더 자연스러워요). 주인이 한국어로 물은 단어나 표현이 있으면 여기에 정리해 줘(예: 사과 = りんご). 둘 다 없으면 이 줄은 빼.
 음성 인식으로 들어온 말이라 띄어쓰기나 한자 변환 실수는 지적하지 마.
@@ -385,6 +433,7 @@ KO: 와, 오늘 정말 좋은 일이 있었나 봐요!
 예2:
 [happy]
 JA: りんごですね！りんごは好きですか？
+YOMI: りんごですね！りんごは好{す}きですか？
 KO: 사과 말이군요! 사과 좋아해요?
 FIX: 사과 = りんご`}
 function parse(raw){
@@ -393,7 +442,11 @@ function parse(raw){
   const clean=s=>s.replace(/\[(\w+)\]/g,'').replace(/[*_#`]/g,'').trim();
   const get=k=>{const r=out.match(new RegExp('^\\s*'+k+'\\s*[:：]\\s*(.+)$','mi'));return r?clean(r[1]):''};
   const ja=get('JA'),ko=get('KO'),fix=get('FIX');
-  if(ja)return {tag,say:ja,lang:'ja',ko,fix};
+  let yomi=(out.match(/^\s*YOMI\s*[:：]\s*(.+)$/mi)||[])[1]||'';
+  // keep the reading line only if, without its {readings}, it is the very sentence that is spoken
+  const plainOf=t=>t.replace(/\{[^}]*\}/g,'').replace(/\s+/g,'');
+  if(yomi&&plainOf(yomi)!==ja.replace(/\s+/g,''))yomi='';
+  if(ja)return {tag,say:ja,lang:'ja',ko,fix,yomi:yomi.trim()};
   const plain=clean(out.replace(/^\s*TOPIC\s*[:：].*$/gmi,'').replace(/^\s*(KO|FIX)\s*[:：]\s*/gmi,''));
   const say=ko||plain;
   // no header at all: guess language from kana
@@ -439,7 +492,7 @@ JSON 하나만 출력해. 다른 말은 쓰지 마.
 async function ask(text,hidden){
   if(!text||busy)return;
   if(!S.key){caption('설정에서 Claude API 키를 먼저 넣어 주세요.');setX('sad');openSettings();return}
-  busy=true;lastActivity=Date.now();if(!hidden){caption(text,true);initiatedSinceUser=false}setX('think');status('생각 중…');
+  busy=true;lastActivity=Date.now();if(!hidden){meLine.textContent=text;initiatedSinceUser=false}setX('think');status('생각 중…');
   history.push({role:'user',content:text});
   history=history.slice(-16);
   while(history.length&&history[0].role!=='user')history.shift();
@@ -456,7 +509,7 @@ async function ask(text,hidden){
     const p=parse(raw);
     const tp=(raw.match(/^\s*TOPIC\s*[:：]\s*(.+)$/mi)||[])[1];if(tp)addTopic(tp.trim().slice(0,30));
     setX(p.tag);status('');
-    caption(p.say,false,p.lang==='ja'?[[p.ko],[p.fix&&('✏️ '+p.fix),'fix']]:[]);
+    showReply(p);
     lastLang=p.lang;
     pending++;const mm=loadMem();mm.lastTalk=Date.now();saveMem(mm);saveHist();
     if(pending>=8)consolidate();
@@ -471,8 +524,6 @@ async function ask(text,hidden){
     caption(msg);await speak(msg,'ko');
   }
   busy=false;status('');lastActivity=Date.now();
-  const keep=lastLang==='ja'?15000:2500;
-  setTimeout(()=>{if(!talking&&!busy&&!listening)caption('')},keep);
   if($('loop').checked){quietTries=0;setTimeout(()=>{if(!talking&&!busy)listen()},600)}
 }
 
@@ -487,12 +538,12 @@ function listen(lang){
   if(listening){rec&&rec.stop();return}
   rec=new SR();rec.lang=S.mic==='ja'?'ja-JP':'ko-KR';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1;
   let finalText='';
-  rec.onstart=()=>{listening=true;lastActivity=Date.now();face.classList.add('listening');status(S.mic==='ja'?'聞いています…':'듣는 중…');setX('normal');caption('')};
+  rec.onstart=()=>{listening=true;lastActivity=Date.now();face.classList.add('listening');status(S.mic==='ja'?'聞いています…':'듣는 중…');setX('normal');meLine.textContent=''};
   rec.onresult=e=>{let t='';for(const r of e.results){t+=r[0].transcript;if(r.isFinal)finalText=t}caption(t,true)};
   let fatal=false;
   rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){fatal=true;caption('마이크 권한을 허용해 주세요.')}};
   rec.onend=()=>{listening=false;face.classList.remove('listening');status('');
-    const t=finalText.trim()||(sub.firstChild&&sub.firstChild.nodeType===3&&sub.classList.contains('me')?sub.firstChild.textContent.trim():'');
+    const t=finalText.trim()||meLine.textContent.trim();
     if(t){quietTries=0;ask(t);return}
     // heard nothing: keep the conversation going quietly
     if($('loop').checked&&!busy&&!fatal){
@@ -500,7 +551,7 @@ function listen(lang){
       if(quietTries<MAX_QUIET){setTimeout(()=>{if($('loop').checked&&!listening&&!busy&&!talking)listen()},350)}
       else{quietTries=0;
         if(+S.init&&!initiatedSinceUser)initiate('주인이 1분쯤 아무 말이 없어');
-        else{setX('sleepy');caption('조용하네요. 얼굴을 탭하면 다시 들을게요.')}}
+        else{setX('sleepy');status('조용하네요 · 얼굴을 탭하면 다시 들어요')}}
     }
   };
   try{rec.start()}catch(e){}
@@ -523,7 +574,7 @@ setInterval(()=>{
   if(busy||talking||listening)return;
   if(Date.now()-lastActivity>gap*1000)initiate('주인이 '+Math.round(gap/60)+'분 넘게 조용했어');
 },10000);
-$('talkFirst').addEventListener('click',()=>{if(!initiate('주인이 먼저 말을 걸어 달라고 버튼을 눌렀어'))caption(busy||talking?'잠깐만요, 하던 말 마저 할게요.':'')});
+$('talkFirst').addEventListener('click',()=>{if(!initiate('주인이 먼저 말을 걸어 달라고 버튼을 눌렀어'))if(busy||talking)notice('잠깐만요, 하던 말 마저 할게요.',2000)});
 
 try{$('loop').checked=localStorage.getItem('robot.loop')==='1'}catch(e){}
 $('loop').addEventListener('change',()=>{try{localStorage.setItem('robot.loop',$('loop').checked?'1':'0')}catch(e){}quietTries=0;if($('loop').checked&&!busy&&!talking&&!listening)listen()});
@@ -537,8 +588,9 @@ face.addEventListener('click',()=>{const now=Date.now();
   if(now-lastTap<320){document.body.classList.toggle('robot');lastTap=0;return}
   lastTap=now;setTimeout(()=>{if(lastTap===now)listen()},330)});
 
+sub.addEventListener('click',e=>{e.stopPropagation();if(lastReply&&!busy&&!talking&&!listening)speak(lastReply.say,lastReply.lang)});
 $('say').addEventListener('submit',e=>{e.preventDefault();const t=$('txt').value.trim();$('txt').value='';ask(t)});
-$('clearBtn').addEventListener('click',async()=>{if(busy)return;const old=history.slice();history=[];pending&&consolidate(old);pending=0;saveHist();caption('새 대화를 시작해요. 지난 이야기는 기억해 둘게요.');setX('happy');setTimeout(()=>caption(''),2000)});
+$('clearBtn').addEventListener('click',async()=>{if(busy)return;const old=history.slice();history=[];pending&&consolidate(old);pending=0;saveHist();lastReply=null;notice('새 대화를 시작해요. 지난 이야기는 기억해 둘게요.',2500);setX('happy')});
 
 /* ---------- buttons ---------- */
 let wl=null;
@@ -569,7 +621,7 @@ function fillFriendFields(){
 function openSettings(){
   $('sFriend').innerHTML=Object.entries(FRIENDS).map(([k,f])=>`<option value="${k}">${f.custom?'직접 만들기 (토리)':f.name+' · '+f.ja}</option>`).join('');
   $('sFriend').value=S.friend;
-  $('sKey').value=S.key;$('sModel').value=S.model;$('sName').value=S.name;$('sPersona').value=S.persona;$('sLevel').value=S.level;$('sFx').value=S.fx;$('sAbout').value=S.about;$('sInit').value=S.init;$('usageBox').textContent=usageText();
+  $('sKey').value=S.key;$('sModel').value=S.model;$('sName').value=S.name;$('sPersona').value=S.persona;$('sLevel').value=S.level;$('sFuri').value=S.furi||'ruby';$('sFx').value=S.fx;$('sAbout').value=S.about;$('sInit').value=S.init;$('usageBox').textContent=usageText();
   fillFriendFields();
   try{dlg.showModal()}catch(e){dlg.setAttribute('open','')}}
 let switchFrom=null;
@@ -593,14 +645,14 @@ $('saveBtn').addEventListener('click',()=>{
   const v=VS();v.rate=+$('sRate').value;v.pitch=+$('sPitch').value;v.ja=$('sVja').value;v.ko=$('sVko').value;
   const m=loadMem();m.facts=$('sMemFacts').value.trim();saveMem(m);
   const changed=switchFrom!=null&&switchFrom!==S.friend;
-  S={...S,key:$('sKey').value.trim(),model:$('sModel').value,name:$('sName').value.trim()||DEF.name,persona:$('sPersona').value.trim()||DEF.persona,level:$('sLevel').value,fx:+$('sFx').value||DEF.fx,about:$('sAbout').value.trim(),init:$('sInit').value};
+  S={...S,key:$('sKey').value.trim(),model:$('sModel').value,name:$('sName').value.trim()||DEF.name,persona:$('sPersona').value.trim()||DEF.persona,level:$('sLevel').value,furi:$('sFuri').value,fx:+$('sFx').value||DEF.fx,about:$('sAbout').value.trim(),init:$('sInit').value};
   if(changed){
     // leave the old friend's conversation in their memory, then open the new friend's
     const newF=S.friend,old=history.slice(),oldP=pending;
     if(oldP)consolidate(old,false,switchFrom);
     switchFrom=null;loadFriend(true);
   }
-  saveS();
+  saveS();if(lastReply)showReply(lastReply);
 });
 $('sFx').addEventListener('input',()=>{const f=S.fx;S.fx=+$('sFx').value||DEF.fx;$('usageBox').textContent=usageText();S.fx=f});
 $('resetUsage').addEventListener('click',()=>{try{localStorage.removeItem('robot.usage')}catch(e){}$('usageBox').textContent=usageText()});
@@ -627,7 +679,7 @@ function loadFriend(announce){
     else if(h.pending>=1){consolidate(h.msgs)}                          // stale: turn it into memory
   }
   status('');
-  if(announce){setX('happy');caption(fname()+'와(과) 대화해요!');setTimeout(()=>caption(''),2000)}
+  lastReply=null;meLine.textContent='';if(announce){setX('happy');notice(fname()+'와(과) 대화해요!',2500)}else caption('')
 }
 mode();setMouth(...M.normal);loadFriend(false);
 if(!S.key)setTimeout(()=>caption('설정에서 API 키를 넣으면 대화할 수 있어요.'),600);
