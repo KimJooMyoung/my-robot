@@ -48,6 +48,11 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Not
 .meline{position:absolute;left:0;right:0;top:44px;text-align:center;padding:0 16px;margin:0;color:var(--acc);font-weight:600;font-size:clamp(14px,4.4cqmin,22px);text-shadow:0 2px 10px #000;pointer-events:none}
 .sub{cursor:pointer}
 .sub .main{display:block}
+.sub.long{font-size:clamp(15px,4.2cqmin,24px)}
+.face .head{transition:transform .35s ease}
+.face.longsub .head{transform:translateY(-14cqmin) scale(.85)}
+.cheek{transition:opacity .4s,transform .35s ease}
+.face.longsub .cheek{transform:translateY(-17cqmin)}
 .sub .main.hasruby{line-height:1.9}
 .sub rt{font-size:.48em;font-weight:500;color:var(--eye);letter-spacing:0}
 .sub .yomi{font-size:.62em;font-weight:500;color:var(--eye)}
@@ -73,7 +78,7 @@ button.mic{background:var(--eye);color:#04222a;border-color:var(--eye);font-weig
 label.tog{display:flex;align-items:center;gap:8px;font-size:15px;min-height:44px;padding:0 4px}
 label.tog input{width:20px;height:20px}
 [data-mode=open] .panel{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;padding:14px 20px 18px}
-[data-mode=open] .chips{flex-wrap:wrap;grid-column:1/-1}
+[data-mode=open] .panel .row{grid-column:auto}
 [data-mode=flex] .app{grid-template-rows:var(--seg0,50%) minmax(0,1fr)}
 [data-mode=flex] .panel{align-content:center}
 .robot .panel,.robot .badge.mode{display:none}
@@ -115,18 +120,13 @@ dialog p{margin:0 0 12px;color:var(--dim);font-size:14px}
   </div>
   <div class="row">
     <label class="tog"><input type="checkbox" id="loop"> 계속 대화</label>
+    <button type="button" id="talkFirst">💬 먼저 말 걸어줘</button>
+    <button type="button" id="clearBtn">새 대화</button>
   </div>
-  <form class="say" id="say">
-    <input id="txt" placeholder="또는 여기에 입력하세요" aria-label="로봇에게 보낼 말">
-    <button type="submit">보내기</button>
-  </form>
-  <div class="chips" id="chips" role="group" aria-label="표정"></div>
   <div class="row">
     <button type="button" id="robotBtn">로봇 모드</button>
     <button type="button" id="fsBtn">전체 화면</button>
     <button type="button" id="setBtn">설정</button>
-    <button type="button" id="talkFirst">💬 먼저 말 걸어줘</button>
-    <button type="button" id="clearBtn">새 대화</button>
   </div>
 </section>
 </div>
@@ -262,11 +262,8 @@ function agoText(t){if(!t)return '처음 만나는 날';const m=(Date.now()-t)/6
 const X=[['normal','기본'],['happy','기쁨'],['surprised','놀람'],['think','생각'],['sleepy','졸림'],['sad','슬픔']];
 const M={normal:[8,2],happy:[14,12],surprised:[-10,20],think:[2,1],sleepy:[3,2],sad:[-9,2]};
 let cur='normal',talking=false,talkTimer=null,busy=false;
-const chips=$('chips');
-chips.innerHTML=X.map(([k,n])=>`<button type="button" data-k="${k}" aria-pressed="${k==='normal'}">${n}</button>`).join('');
 function setMouth(c,o){const y=14;mouth.setAttribute('d',`M22 ${y} Q50 ${y+c} 78 ${y} Q50 ${y+c+o} 22 ${y} Z`)}
-function setX(k){if(!M[k])k='normal';cur=k;face.dataset.x=k;for(const b of chips.children)b.setAttribute('aria-pressed',b.dataset.k===k);if(!talking)setMouth(...M[k]);look(k==='think'?.5:0,k==='think'?-.6:0,true)}
-chips.addEventListener('click',e=>{const b=e.target.closest('button');if(b)setX(b.dataset.k)});
+function setX(k){if(!M[k])k='normal';cur=k;face.dataset.x=k;if(!talking)setMouth(...M[k]);look(k==='think'?.5:0,k==='think'?-.6:0,true)}
 
 function look(x,y){eyes.style.transform=`translate(${x*6}cqmin,${y*5}cqmin)`}
 face.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'||e.buttons){const r=face.getBoundingClientRect();look((e.clientX-r.left)/r.width*2-1,(e.clientY-r.top)/r.height*2-1)}});
@@ -287,7 +284,33 @@ function caption(t,me,extra){
   sub.textContent=t||'';sub.classList.remove('me');
   for(const [x,c] of (extra||[])){if(!x)continue;const s=document.createElement('small');s.textContent=x;if(c)s.className=c;sub.appendChild(s)}
 }
-// 週末{しゅうまつ}は → <ruby>週末<rt>しゅうまつ</rt></ruby>は   (or 週末(しゅうまつ) in the paren style)
+const KANJI=/[㐀-鿿豈-﫿々〆ヶ]/;
+const kata2hira=t=>t.replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));
+// "最近=さいきん / 猫=ねこ" (or 最近{さいきん}) → {最近:'さいきん', 猫:'ねこ'}
+function yomiDict(line){
+  const d={};if(!line)return d;
+  const add=(k,v)=>{k=(k||'').trim();v=kata2hira((v||'').trim()).replace(/[\s()（）「」]/g,'');if(!k||!v||!KANJI.test(k))return;
+    const oku=(k.match(/[぀-ゟ]+$/)||[''])[0];          // 休み=やすみ → 休=やす
+    if(oku){if(!v.endsWith(oku))return;k=k.slice(0,-oku.length);v=v.slice(0,-oku.length)}
+    if(k&&v&&!/[぀-ゟ]/.test(k))d[k]=v};
+  let m,re=/([^\s{}=＝/／、,，]+)\{([^}]+)\}/g;while((m=re.exec(line)))add(m[1].replace(/^.*?(?=[㐀-鿿豈-﫿々〆ヶ])/,''),m[2]);
+  for(const part of line.split(/[\/／、,，]/)){const q=part.split(/[=＝:：]/);if(q.length===2)add(q[0],q[1])}
+  return d;
+}
+// put each reading on its kanji inside the spoken sentence; anything the list doesn't cover stays as it is
+function rubyize(text,dict,style){
+  const frag=document.createDocumentFragment();let ruby=false;const keys=Object.keys(dict).sort((a,b)=>b.length-a.length);
+  const put=(k,r)=>{if(style==='paren'){frag.append(k);const y=document.createElement('span');y.className='yomi';y.textContent='('+r+')';frag.append(y)}
+    else{const rb=document.createElement('ruby');rb.append(k);const rt=document.createElement('rt');rt.textContent=r;rb.append(rt);frag.append(rb);ruby=true}};
+  let i=0,plain='';
+  while(i<text.length){
+    if(KANJI.test(text[i])){const k=keys.find(k=>text.startsWith(k,i));if(k){if(plain){frag.append(plain);plain=''}put(k,dict[k]);i+=k.length;continue}}
+    plain+=text[i++];
+  }
+  if(plain)frag.append(plain);
+  return {frag,ruby};
+}
+// (older format kept for reference) 週末{しゅうまつ}は → ruby
 function furigana(yomi,style){
   const frag=document.createDocumentFragment();let last=0,ruby=false;
   const re=/([\u3400-\u9fff\uf900-\ufaff々〆ヶ]+)([\u3040-\u309f]*)\{([^}]+)\}/g;let m;
@@ -309,11 +332,13 @@ function showReply(r){
   caption('',false,[...(r.lang==='ja'?[[r.ko],[r.fix&&('✏️ '+r.fix),'fix']]:[]),['↻ 탭하면 다시 들어요','replay']]);
   const main=document.createElement('span');main.className='main';
   const style=S.furi||'ruby';
-  if(r.lang==='ja'&&r.yomi&&style!=='off'){const f=furigana(r.yomi,style);main.append(f.frag);if(f.ruby)main.classList.add('hasruby')}
+  const dict=r.yomi&&typeof r.yomi==='object'?r.yomi:{};
+  if(r.lang==='ja'&&Object.keys(dict).length&&style!=='off'){const f=rubyize(r.say,dict,style);main.append(f.frag);if(f.ruby)main.classList.add('hasruby')}
   else main.textContent=r.say;
   sub.prepend(main);
+  const long=r.say.length>34;sub.classList.toggle('long',long);face.classList.toggle('longsub',long);
 }
-function notice(t,ms){caption(t);if(ms)noticeTimer=setTimeout(()=>showReply(lastReply),ms)}
+function notice(t,ms){sub.classList.remove('long');face.classList.remove('longsub');caption(t);if(ms)noticeTimer=setTimeout(()=>showReply(lastReply),ms)}
 
 /* ---------- usage (cost estimate) ---------- */
 const PRICE={'claude-haiku-5-5':[0.10,0.50],'claude-sonnet-5-5':[2,10]}; // USD per 1M tokens (input, output)
@@ -420,7 +445,7 @@ ${f.custom?'- 처음에는 한국어로 대화해.':'- 너는 일본인 친구�
 KO: 한국어 대답
 일본어로 대답할 때:
 JA: 일본어 대답
-YOMI: JA 줄과 글자 하나 다르지 않은 똑같은 문장인데, 한자가 들어간 낱말마다 그 한자 바로 뒤에 {읽는 법}을 히라가나로 붙여(예: 週末{しゅうまつ}は何{なに}を休{やす}みましたか). 오쿠리가나는 괄호 밖에 두고, 한자가 하나도 없으면 이 줄은 빼.
+YOMI: JA 문장에 나오는 한자 낱말의 읽는 법 목록. '한자=히라가나 읽는 법'을 ' / '로 구분해. 한자 쪽에는 오쿠리가나를 빼고 JA 문장에 쓰인 한자만 그대로 적어(예: JA가 「最近うちの猫が窓際で癒されます」라면 YOMI: 最近=さいきん / 猫=ねこ / 窓際=まどぎわ / 癒=いや). 한자가 하나도 없으면 이 줄은 빼.
 KO: 위 일본어의 자연스러운 한국어 해석
 FIX: 주인이 쓴 일본어에 틀리거나 어색한 곳이 있으면 한국어로 짧게 고쳐 줘(예: 「行きました」가 더 자연스러워요). 주인이 한국어로 물은 단어나 표현이 있으면 여기에 정리해 줘(예: 사과 = りんご). 둘 다 없으면 이 줄은 빼.
 음성 인식으로 들어온 말이라 띄어쓰기나 한자 변환 실수는 지적하지 마.
@@ -433,7 +458,7 @@ KO: 와, 오늘 정말 좋은 일이 있었나 봐요!
 예2:
 [happy]
 JA: りんごですね！りんごは好きですか？
-YOMI: りんごですね！りんごは好{す}きですか？
+YOMI: 好=す
 KO: 사과 말이군요! 사과 좋아해요?
 FIX: 사과 = りんご`}
 function parse(raw){
@@ -442,11 +467,8 @@ function parse(raw){
   const clean=s=>s.replace(/\[(\w+)\]/g,'').replace(/[*_#`]/g,'').trim();
   const get=k=>{const r=out.match(new RegExp('^\\s*'+k+'\\s*[:：]\\s*(.+)$','mi'));return r?clean(r[1]):''};
   const ja=get('JA'),ko=get('KO'),fix=get('FIX');
-  let yomi=(out.match(/^\s*YOMI\s*[:：]\s*(.+)$/mi)||[])[1]||'';
-  // keep the reading line only if, without its {readings}, it is the very sentence that is spoken
-  const plainOf=t=>t.replace(/\{[^}]*\}/g,'').replace(/\s+/g,'');
-  if(yomi&&plainOf(yomi)!==ja.replace(/\s+/g,''))yomi='';
-  if(ja)return {tag,say:ja,lang:'ja',ko,fix,yomi:yomi.trim()};
+  const yomiLine=(out.match(/^\s*YOMI\s*[:：]\s*(.+)$/mi)||[])[1]||'';
+  if(ja)return {tag,say:ja,lang:'ja',ko,fix,yomi:yomiDict(yomiLine)};
   const plain=clean(out.replace(/^\s*TOPIC\s*[:：].*$/gmi,'').replace(/^\s*(KO|FIX)\s*[:：]\s*/gmi,''));
   const say=ko||plain;
   // no header at all: guess language from kana
@@ -589,7 +611,7 @@ face.addEventListener('click',()=>{const now=Date.now();
   lastTap=now;setTimeout(()=>{if(lastTap===now)listen()},330)});
 
 sub.addEventListener('click',e=>{e.stopPropagation();if(lastReply&&!busy&&!talking&&!listening)speak(lastReply.say,lastReply.lang)});
-$('say').addEventListener('submit',e=>{e.preventDefault();const t=$('txt').value.trim();$('txt').value='';ask(t)});
+
 $('clearBtn').addEventListener('click',async()=>{if(busy)return;const old=history.slice();history=[];pending&&consolidate(old);pending=0;saveHist();lastReply=null;notice('새 대화를 시작해요. 지난 이야기는 기억해 둘게요.',2500);setX('happy')});
 
 /* ---------- buttons ---------- */
