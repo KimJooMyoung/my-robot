@@ -181,6 +181,14 @@ dialog p{margin:0 0 12px;color:var(--dim);font-size:14px}
       <label class="f">말 속도 <input id="sRate" type="range" min="0.7" max="1.5" step="0.05"></label>
       <label class="f">목소리 높이 <input id="sPitch" type="range" min="0.6" max="1.8" step="0.05"></label>
     </div>
+    <label class="f">내 말 기다리는 시간 (말이 끝났다고 보기까지)
+      <select id="sWait">
+        <option value="1.5">짧게 (1.5초)</option>
+        <option value="2.5">보통 (2.5초)</option>
+        <option value="4">길게 (4초)</option>
+        <option value="6">아주 길게 (6초)</option>
+      </select>
+    </label>
     <label class="f">한자 읽는 법 표시
       <select id="sFuri">
         <option value="ruby">한자 위에 작게</option>
@@ -449,6 +457,7 @@ YOMI: JA 문장에 나오는 한자 낱말의 읽는 법 목록. '한자=히라�
 KO: 위 일본어의 자연스러운 한국어 해석
 FIX: 주인이 쓴 일본어에 틀리거나 어색한 곳이 있으면 한국어로 짧게 고쳐 줘(예: 「行きました」가 더 자연스러워요). 주인이 한국어로 물은 단어나 표현이 있으면 여기에 정리해 줘(예: 사과 = りんご). 둘 다 없으면 이 줄은 빼.
 음성 인식으로 들어온 말이라 띄어쓰기나 한자 변환 실수는 지적하지 마.
+주인 말이 문장 중간에 끊긴 것처럼 보이면(조사나 접속사로 끝나는 등), 새 이야기를 꺼내지 말고 「うんうん、それで？」처럼 짧게 맞장구만 쳐서 마저 말하도록 기다려 줘.
 
 주제 예시(골고루 바꿔 가며): 오늘 하루, 음식과 요리, 여행, 일본 문화와 일본 여행, 만들고 싶은 것, 로봇과 기술, 영화나 음악, 어린 시절 추억, 주말 계획, 취미, 재미있는 상상 질문.
 
@@ -552,31 +561,49 @@ async function ask(text,hidden){
 /* ---------- ears (speech recognition) ---------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let rec=null,listening=false,quietTries=0;const MAX_QUIET=8;
+// One "turn" of mine can span several recognition sessions: the phone stops listening after a short pause,
+// so we keep restarting it and only send once I've been quiet for S.wait seconds (or I tap to send now).
+let turn=null;
+function endTurn(){if(!turn||turn.done)return;turn.done=true;clearTimeout(turn.timer);try{rec&&rec.stop()}catch(e){}if(!turn.live)finishTurn()}
+function finishTurn(){
+  const t=turn;turn=null;listening=false;face.classList.remove('listening');status('');
+  const text=(t.buf+' '+t.cur).replace(/\s+/g,' ').trim();
+  if(text){quietTries=0;ask(text);return}
+  // heard nothing: keep the conversation going quietly
+  if($('loop').checked&&!busy&&!t.fatal){
+    quietTries++;
+    if(quietTries<MAX_QUIET){setTimeout(()=>{if($('loop').checked&&!listening&&!busy&&!talking)listen()},350)}
+    else{quietTries=0;
+      if(+S.init&&!initiatedSinceUser)initiate('주인이 1분쯤 아무 말이 없어');
+      else{setX('sleepy');status('조용하네요 · 얼굴을 탭하면 다시 들어요')}}
+  }
+}
+function armTurnTimer(t){clearTimeout(t.timer);t.timer=setTimeout(endTurn,(+S.wait||2.5)*1000)}
+function startSession(){
+  const t=turn;
+  rec=new SR();rec.lang=S.mic==='ja'?'ja-JP':'ko-KR';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1;
+  rec.onstart=()=>{t.live=true};
+  rec.onresult=e=>{if(turn!==t||t.done)return;let fin='',all='';for(const r of e.results){all+=r[0].transcript;if(r.isFinal)fin+=r[0].transcript}
+    t.cur=fin||all;t.heard=true;lastActivity=Date.now();
+    caption((t.buf+' '+all).trim(),true);armTurnTimer(t)};
+  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){t.fatal=true;caption('마이크 권한을 허용해 주세요.')}};
+  rec.onend=()=>{if(turn!==t)return;t.live=false;
+    if(t.cur){t.buf=(t.buf+' '+t.cur).trim();t.cur=''}
+    if(t.done||t.fatal||!t.heard){t.done=true;clearTimeout(t.timer);finishTurn();return}
+    // I've said something and the wait isn't over: keep listening for the rest
+    setTimeout(()=>{if(turn===t&&!t.done){try{startSession()}catch(err){endTurn()}}},120);
+  };
+  try{rec.start()}catch(e){t.live=false;endTurn()}
+}
 function listen(lang){
   if(lang){S.mic=lang;saveS();markMic()}
   if(talking){speakStop=true;try{speechSynthesis.cancel()}catch(e){}return} // tap while talking = interrupt
   if(busy)return;
   if(!SR){caption('이 브라우저는 음성 인식을 지원하지 않아요. Chrome으로 열어 주세요.');setX('sad');return}
-  if(listening){rec&&rec.stop();return}
-  rec=new SR();rec.lang=S.mic==='ja'?'ja-JP':'ko-KR';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1;
-  let finalText='';
-  rec.onstart=()=>{listening=true;lastActivity=Date.now();face.classList.add('listening');status(S.mic==='ja'?'聞いています…':'듣는 중…');setX('normal');meLine.textContent=''};
-  rec.onresult=e=>{let t='';for(const r of e.results){t+=r[0].transcript;if(r.isFinal)finalText=t}caption(t,true)};
-  let fatal=false;
-  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){fatal=true;caption('마이크 권한을 허용해 주세요.')}};
-  rec.onend=()=>{listening=false;face.classList.remove('listening');status('');
-    const t=finalText.trim()||meLine.textContent.trim();
-    if(t){quietTries=0;ask(t);return}
-    // heard nothing: keep the conversation going quietly
-    if($('loop').checked&&!busy&&!fatal){
-      quietTries++;
-      if(quietTries<MAX_QUIET){setTimeout(()=>{if($('loop').checked&&!listening&&!busy&&!talking)listen()},350)}
-      else{quietTries=0;
-        if(+S.init&&!initiatedSinceUser)initiate('주인이 1분쯤 아무 말이 없어');
-        else{setX('sleepy');status('조용하네요 · 얼굴을 탭하면 다시 들어요')}}
-    }
-  };
-  try{rec.start()}catch(e){}
+  if(listening){endTurn();return}  // tap while listening = send now
+  turn={buf:'',cur:'',heard:false,done:false,live:false,fatal:false,timer:null};
+  listening=true;lastActivity=Date.now();face.classList.add('listening');status(S.mic==='ja'?'聞いています…':'듣는 중…');setX('normal');meLine.textContent='';
+  startSession();
 }
 /* ---------- Tori talks first ---------- */
 let lastActivity=Date.now(),initiatedSinceUser=false;
@@ -643,7 +670,7 @@ function fillFriendFields(){
 function openSettings(){
   $('sFriend').innerHTML=Object.entries(FRIENDS).map(([k,f])=>`<option value="${k}">${f.custom?'직접 만들기 (토리)':f.name+' · '+f.ja}</option>`).join('');
   $('sFriend').value=S.friend;
-  $('sKey').value=S.key;$('sModel').value=S.model;$('sName').value=S.name;$('sPersona').value=S.persona;$('sLevel').value=S.level;$('sFuri').value=S.furi||'ruby';$('sFx').value=S.fx;$('sAbout').value=S.about;$('sInit').value=S.init;$('usageBox').textContent=usageText();
+  $('sKey').value=S.key;$('sModel').value=S.model;$('sName').value=S.name;$('sPersona').value=S.persona;$('sLevel').value=S.level;$('sFuri').value=S.furi||'ruby';$('sWait').value=String(S.wait||2.5);$('sFx').value=S.fx;$('sAbout').value=S.about;$('sInit').value=S.init;$('usageBox').textContent=usageText();
   fillFriendFields();
   try{dlg.showModal()}catch(e){dlg.setAttribute('open','')}}
 let switchFrom=null;
@@ -667,7 +694,7 @@ $('saveBtn').addEventListener('click',()=>{
   const v=VS();v.rate=+$('sRate').value;v.pitch=+$('sPitch').value;v.ja=$('sVja').value;v.ko=$('sVko').value;
   const m=loadMem();m.facts=$('sMemFacts').value.trim();saveMem(m);
   const changed=switchFrom!=null&&switchFrom!==S.friend;
-  S={...S,key:$('sKey').value.trim(),model:$('sModel').value,name:$('sName').value.trim()||DEF.name,persona:$('sPersona').value.trim()||DEF.persona,level:$('sLevel').value,furi:$('sFuri').value,fx:+$('sFx').value||DEF.fx,about:$('sAbout').value.trim(),init:$('sInit').value};
+  S={...S,key:$('sKey').value.trim(),model:$('sModel').value,name:$('sName').value.trim()||DEF.name,persona:$('sPersona').value.trim()||DEF.persona,level:$('sLevel').value,furi:$('sFuri').value,wait:+$('sWait').value,fx:+$('sFx').value||DEF.fx,about:$('sAbout').value.trim(),init:$('sInit').value};
   if(changed){
     // leave the old friend's conversation in their memory, then open the new friend's
     const newF=S.friend,old=history.slice(),oldP=pending;
