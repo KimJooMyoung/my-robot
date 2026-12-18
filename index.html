@@ -306,6 +306,33 @@ function yomiDict(line){
   return d;
 }
 // put each reading on its kanji inside the spoken sentence; anything the list doesn't cover stays as it is
+// does every kanji in the sentence get a reading from this list?
+function uncovered(text,dict){const keys=Object.keys(dict).sort((a,b)=>b.length-a.length);let i=0,miss=false;
+  while(i<text.length){if(KANJI.test(text[i])){const k=keys.find(k=>text.startsWith(k,i));if(k){i+=k.length;continue}miss=true}i++}return miss}
+// if the reply came without its translation or with readings missing, fetch just those and redraw the subtitle
+async function fillGaps(r){
+  if(!r||r.lang!=='ja'||!S.key)return;
+  r.yomi=r.yomi&&typeof r.yomi==='object'?r.yomi:{};
+  const needKo=!r.ko,needYomi=uncovered(r.say,r.yomi);
+  if(!needKo&&!needYomi)return;
+  try{
+    const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{
+      'content-type':'application/json','x-api-key':S.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:'claude-haiku-5-5',max_tokens:500,messages:[{role:'user',content:
+`다음 일본어 문장의 자연스러운 한국어 해석과, 문장에 나오는 모든 한자 낱말의 읽는 법을 알려 줘.
+읽는 법은 '한자=히라가나'를 ' / '로 구분하고, 한자 쪽에는 오쿠리가나를 빼고 문장에 쓰인 한자만 그대로 적어.
+JSON 하나만 출력해: {"ko":"한국어 해석","yomi":"今朝=けさ / 仕事=しごと"}
+
+문장: ${r.say}`}]})});
+    const d=await res.json();if(!res.ok)return;
+    addUsage('claude-haiku-5-5',d.usage);
+    const txt=(d.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('');
+    const j=JSON.parse(txt.slice(txt.indexOf('{'),txt.lastIndexOf('}')+1));
+    if(needKo&&j.ko)r.ko=String(j.ko).trim();
+    if(j.yomi){const add=yomiDict(String(j.yomi));for(const k in add)if(!(k in r.yomi))r.yomi[k]=add[k]}
+    if(lastReply===r)showReply(r);
+  }catch(e){}
+}
 function rubyize(text,dict,style){
   const frag=document.createDocumentFragment();let ruby=false;const keys=Object.keys(dict).sort((a,b)=>b.length-a.length);
   const put=(k,r)=>{if(style==='paren'){frag.append(k);const y=document.createElement('span');y.className='yomi';y.textContent='('+r+')';frag.append(y)}
@@ -453,8 +480,8 @@ ${f.custom?'- 처음에는 한국어로 대화해.':'- 너는 일본인 친구�
 KO: 한국어 대답
 일본어로 대답할 때:
 JA: 일본어 대답
-YOMI: JA 문장에 나오는 한자 낱말의 읽는 법 목록. '한자=히라가나 읽는 법'을 ' / '로 구분해. 한자 쪽에는 오쿠리가나를 빼고 JA 문장에 쓰인 한자만 그대로 적어(예: JA가 「最近うちの猫が窓際で癒されます」라면 YOMI: 最近=さいきん / 猫=ねこ / 窓際=まどぎわ / 癒=いや). 한자가 하나도 없으면 이 줄은 빼.
-KO: 위 일본어의 자연스러운 한국어 해석
+YOMI: JA 문장에 나오는 모든 한자 낱말의 읽는 법 목록(하나도 빠뜨리지 마). '한자=히라가나 읽는 법'을 ' / '로 구분해. 한자 쪽에는 오쿠리가나를 빼고 JA 문장에 쓰인 한자만 그대로 적어(예: JA가 「最近うちの猫が窓際で癒されます」라면 YOMI: 最近=さいきん / 猫=ねこ / 窓際=まどぎわ / 癒=いや). 한자가 하나도 없으면 이 줄은 빼.
+KO: 위 일본어의 자연스러운 한국어 해석. 일본어로 대답할 때는 바로 앞에 한국어로 대화했더라도 이 줄을 절대 빼지 마.
 FIX: 주인이 쓴 일본어에 틀리거나 어색한 곳이 있으면 한국어로 짧게 고쳐 줘(예: 「行きました」가 더 자연스러워요). 주인이 한국어로 물은 단어나 표현이 있으면 여기에 정리해 줘(예: 사과 = りんご). 둘 다 없으면 이 줄은 빼.
 음성 인식으로 들어온 말이라 띄어쓰기나 한자 변환 실수는 지적하지 마.
 주인 말이 문장 중간에 끊긴 것처럼 보이면(조사나 접속사로 끝나는 등), 새 이야기를 꺼내지 말고 「うんうん、それで？」처럼 짧게 맞장구만 쳐서 마저 말하도록 기다려 줘.
@@ -475,7 +502,7 @@ function parse(raw){
   if(m){if(TAGS.includes(m[1]))tag=m[1];out=out.slice(m[0].length)}
   const clean=s=>s.replace(/\[(\w+)\]/g,'').replace(/[*_#`]/g,'').trim();
   const get=k=>{const r=out.match(new RegExp('^\\s*'+k+'\\s*[:：]\\s*(.+)$','mi'));return r?clean(r[1]):''};
-  const ja=get('JA'),ko=get('KO'),fix=get('FIX');
+  const ja=get('JA'),ko=get('KO')||get('한국어')||get('해석'),fix=get('FIX');
   const yomiLine=(out.match(/^\s*YOMI\s*[:：]\s*(.+)$/mi)||[])[1]||'';
   if(ja)return {tag,say:ja,lang:'ja',ko,fix,yomi:yomiDict(yomiLine)};
   const plain=clean(out.replace(/^\s*TOPIC\s*[:：].*$/gmi,'').replace(/^\s*(KO|FIX)\s*[:：]\s*/gmi,''));
@@ -540,7 +567,7 @@ async function ask(text,hidden){
     const p=parse(raw);
     const tp=(raw.match(/^\s*TOPIC\s*[:：]\s*(.+)$/mi)||[])[1];if(tp)addTopic(tp.trim().slice(0,30));
     setX(p.tag);status('');
-    showReply(p);
+    showReply(p);fillGaps(p);
     lastLang=p.lang;
     pending++;const mm=loadMem();mm.lastTalk=Date.now();saveMem(mm);saveHist();
     if(pending>=8)consolidate();
